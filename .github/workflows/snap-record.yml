@@ -1,0 +1,83 @@
+# Temporary: records iOS snapshots for one commit on a fork. Never part of a pull request.
+name: Snapshot record
+
+on:
+  push:
+    branches: [ snap-record-805 ]
+
+permissions:
+  contents: read
+
+env:
+  BASE_SHA: 7b0b7068917fe9e1d434bdd0a158a74e0f6d46b3
+  FIX_SHA: c21b96cb6d06598d6f96ae94981e861cb713c1fc
+  # The four samples that change on macOS. Any other name is reported as unexpected.
+  EXPECTED: '^SnapshotTests/test(MainThread|Automatic)RenderingEngine\.(Issues-pr_2436_text_animator_(index_alpha_0|overlaid|percentage_alpha_50)|LottieFiles-shop)-[0-9]+\.png$'
+
+jobs:
+  base:
+    name: "BASE"
+    runs-on: macos-15
+    timeout-minutes: 90
+    outputs:
+      usable: ${{ steps.snap.outputs.usable }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.BASE_SHA }}
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          path: _tools
+          sparse-checkout: .github/snap
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          xcode: '16.4' # Swift 6.1
+          install-mint: 'false'
+      - name: Compare snapshots
+        id: snap
+        run: bash _tools/.github/snap/snap.sh base "$RUNNER_TEMP/out"
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: base-result
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+
+  fix:
+    name: "FIX"
+    needs: base
+    # A red BASE stops the run, unless its list of failed names is complete.
+    if: ${{ !cancelled() && needs.base.outputs.usable == 'true' }}
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.FIX_SHA }}
+          fetch-depth: 2 # the base commit is the parent
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          path: _tools
+          sparse-checkout: .github/snap
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: base-result
+          path: ${{ runner.temp }}/base
+      - uses: ./.github/actions/setup
+        with:
+          xcode: '16.4' # Swift 6.1
+          install-mint: 'false'
+      - name: Compare, record and check snapshots
+        run: bash _tools/.github/snap/snap.sh fix "$RUNNER_TEMP/out" "$RUNNER_TEMP/base"
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: fix-result
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
